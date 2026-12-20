@@ -19,7 +19,8 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: var(--night); color: var(--ink); font-family: var(--display); -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
-canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#c { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+#plan, #ovw { position: static; display: block; touch-action: manipulation; }
 [hidden] { display: none !important; }
 kbd { font: 600 11px var(--num); color: var(--dim); }
 
@@ -108,7 +109,7 @@ body.m-street #side { right: calc(12px + var(--safe-r)); bottom: calc(118px + va
 @media (pointer: coarse) { #side kbd { display: none; } #side button { height: 56px; width: 68px; } #side { right: calc(170px + var(--safe-r)); } }
 
 /* 小地圖（大地圖用） */
-#minimap { position: fixed; left: calc(10px + var(--safe-l)); bottom: calc(22px + var(--safe-b)); width: 190px; height: 190px; border: 1px solid var(--line); inset: auto auto calc(22px + var(--safe-b)) calc(10px + var(--safe-l)); cursor: pointer; }
+#minimap { position: fixed; left: calc(10px + var(--safe-l)); bottom: calc(22px + var(--safe-b)); width: 190px; height: 190px; border: 1px solid var(--line); inset: auto auto calc(22px + var(--safe-b)) calc(10px + var(--safe-l)); cursor: pointer; touch-action: none; display: block; }
 @media (max-width: 420px) { #minimap { width: 140px; height: 140px; } #lookBack { bottom: calc(170px + var(--safe-b)) !important; } }
 #lookBack { position: fixed; left: calc(10px + var(--safe-l)); bottom: calc(220px + var(--safe-b)); border: 1px solid var(--signal); background: var(--panel); color: var(--signal); font: 900 13px var(--display); padding: 6px 10px; cursor: pointer; touch-action: none; }
 body.m-big #lookBack.hud[hidden], body.m-mid #lookBack.hud[hidden] { display: none !important; }
@@ -222,3 +223,86 @@ body.m-street #radio { bottom: calc(190px + var(--safe-b)); }
 .city.on { background: var(--rust); border-color: var(--rust); color: #15100c; }
 .city:disabled { opacity: .4; cursor: default; }
 .city small { font-size: 10px; color: var(--dim); }
+
+/* ---- 第 5 階段：安全屋（一個畫面睇晒）---- */
+.card.sh { max-width: 980px; width: 100%; height: min(calc(100dvh - 24px), 680px); padding: 14px 16px 12px; gap: 8px; overflow: hidden; }
+.card.sh h2 { margin: 0; }
+.shTop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.shTop > b { font: 900 16px var(--display); color: var(--signal); }
+.shTop .bn { color: var(--ink); font-weight: 900; }
+.shTop select, .ovSide select, .ovSide input { background: #1b2022; color: var(--ink); border: 1px solid var(--line); font: 700 13px var(--display); padding: 3px 6px; }
+.shTop .cast { margin-left: auto; color: var(--ink); font-size: 12px; border-left: 3px solid var(--signal); padding-left: 8px; }
+.shTop .cast em { font-style: normal; color: var(--signal); font-weight: 900; margin-right: 6px; }
+.shGrid { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(240px, 0.9fr) 1.4fr; gap: 12px; }
+.shL { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#plan { width: 100%; flex: 1; min-height: 120px; border: 1px solid var(--line); background: #16191a; }
+.needs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.nd { display: flex; align-items: center; gap: 5px; background: #1b2022; padding: 3px 6px; font-size: 12px; }
+.nd i { width: 9px; height: 9px; border-radius: 50%; background: #8fbf7a; flex: none; }
+.nd.warn i { background: #d9a060; } .nd.bad i { background: #d94a3a; }
+.nd b { margin-left: auto; font: 700 12px var(--num); color: var(--ink); }
+.nd.bad span { color: #e8a090; }
+.needs.mini { grid-template-columns: repeat(3, 1fr); }
+.stock { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.stock div { background: #1b2022; padding: 2px 4px; display: grid; text-align: center; }
+.stock span { font-size: 10px; color: var(--dim); }
+.stock b { font: 700 14px var(--num); color: var(--ink); }
+.shR { display: flex; flex-direction: column; min-height: 0; gap: 6px; }
+.tabs { display: flex; gap: 4px; }
+.tabs button { flex: 1; border: 1px solid var(--line); background: #1b2022; color: var(--ink); font: 900 14px var(--display); padding: 6px 0; cursor: pointer; }
+.tabs button.on { background: var(--rust); border-color: var(--rust); color: #15100c; }
+.tabBody { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 6px; scrollbar-width: thin; }
+.tabBody .missions { grid-template-columns: repeat(2, 1fr); }
+.tabBody .mission { padding: 6px 10px; }
+.tabBody .mission b { font-size: 14px; }
+.mission.need { border-color: #d9a060; background: #2a2117; }
+.tabBody .heroes { grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.tabBody .hero { padding: 6px 8px; gap: 3px; }
+.chipw { display: inline-flex; }
+.gd { border: 1px solid var(--line); border-left: 0; background: #22272a; color: var(--dim); font: 900 11px var(--display); padding: 0 6px; cursor: pointer; }
+.gd.on { background: var(--olive); color: #e9e3d4; }
+.facs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; }
+.fac { text-align: left; border: 1px solid var(--line); background: #1b2022; color: var(--ink); padding: 5px 8px; display: grid; gap: 1px; cursor: pointer; font-family: var(--display); }
+.fac:not(:disabled):hover { border-color: var(--signal); }
+.fac:disabled { opacity: .5; cursor: default; }
+.fac b { font-size: 13px; font-weight: 900; display: flex; align-items: center; gap: 6px; }
+.fac b i { font-style: normal; background: #4f5a48; color: #e9e3d4; width: 20px; height: 20px; display: grid; place-items: center; font-size: 12px; }
+.fac b em { margin-left: auto; font: 700 11px var(--num); color: var(--signal); font-style: normal; }
+.fac span { font-size: 11px; color: #c9a25a; }
+.fac small { font-size: 10px; color: var(--dim); line-height: 1.3; }
+.ovw { flex: 1; min-height: 0; display: grid; grid-template-columns: 1.3fr 1fr; gap: 8px; }
+#ovw { width: 100%; height: 100%; min-height: 200px; border: 1px solid var(--line); background: #16191a; cursor: pointer; }
+.ovSide { display: flex; flex-direction: column; gap: 6px; font-size: 12px; min-height: 0; overflow: auto; }
+.ovSide b { font: 900 15px var(--display); color: var(--ink); }
+.ovSide span, .ovSide small { color: var(--dim); }
+.ovSide label { display: flex; align-items: center; gap: 6px; color: var(--ink); }
+.score { display: flex; flex-wrap: wrap; gap: 4px; }
+.score span { background: #1b2022; padding: 2px 6px; color: var(--ink) !important; }
+.tr { display: flex; flex-wrap: wrap; gap: 4px; }
+.tr button { border: 1px solid var(--line); background: #1b2022; color: var(--ink); font: 700 11px var(--display); padding: 3px 6px; cursor: pointer; }
+.shBot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.shBot .msg { flex: 1; }
+.shBot .go { padding: 10px 18px; }
+.dawn { display: grid; gap: 2px; background: #1b2022; padding: 6px 10px; }
+.dawn b { color: var(--signal); font-size: 13px; }
+.dawn span { font-size: 12px; color: var(--ink); line-height: 1.5; }
+#bag { position: fixed; top: calc(70px + var(--safe-t)); right: calc(10px + var(--safe-r)); background: var(--panel); border: 1px solid var(--line); padding: 4px 8px; font: 700 12px var(--num); color: var(--ink); pointer-events: none; max-width: 210px; line-height: 1.5; text-align: right; }
+#bag b { color: var(--signal); font-family: var(--display); }
+body.m-mid #bag.hud { display: block !important; }
+@media (max-width: 720px) {
+  .card.sh { height: calc(100dvh - 12px); padding: 10px 10px 8px; gap: 6px; }
+  .shGrid { grid-template-columns: 1fr; grid-template-rows: auto 1fr; gap: 6px; }
+  .shL { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  #plan { grid-row: span 2; min-height: 110px; height: 100%; }
+  .needs { grid-template-columns: repeat(2, 1fr); gap: 3px; }
+  .nd { padding: 2px 4px; font-size: 11px; }
+  .stock { grid-template-columns: repeat(7, 1fr); grid-column: span 2; }
+  .stock b { font-size: 12px; } .stock span { font-size: 9px; }
+  .fac small { display: none; }
+  .fac { padding: 4px 6px; }
+  .shTop .cast { margin-left: 0; width: 100%; }
+  .tabBody .missions, .facs { grid-template-columns: 1fr 1fr; }
+  .tabBody .heroes { grid-template-columns: repeat(3, 1fr); }
+  .ovw { grid-template-columns: 1fr; grid-template-rows: 1fr auto; }
+  #ovw { min-height: 160px; }
+}

@@ -9,8 +9,12 @@ function fresh() {
   const heroes = {};
   for (const id of CORE_IDS) heroes[id] = { ...blank(), owned: id === 'tank' || id === 'medic' || id === 'dps' };
   return {
-    v: 1,
-    res: { food: 20, meds: 10, parts: 10, ammo: 10 },
+    v: 2,
+    res: { food: 20, water: 20, meds: 10, parts: 10, fuel: 5, ammo: 10 },
+    day: 1, phase: 'day', // 一日：day 揀目標出擊 → dusk 返屋建設 → 夜晚守屋 → dawn 結算
+    bases: [],            // 第一個係屋企（id home，物資就係 res）；空 = 未揀屋企
+    shops: {},            // 搜過嘅店：{ mapId: { key: { left, day } } }
+    cast: null, today: null,
     shards: 0, // 通用碎片：招募任何人都可以補數
     heroes,
     team: ['tank', 'medic', 'dps'],
@@ -23,11 +27,11 @@ function fresh() {
 export function loadSave() {
   try {
     const s = JSON.parse(localStorage.getItem(KEY));
-    if (s && s.v === 1) {
+    if (s && (s.v === 1 || s.v === 2)) { // v1（四種資源、冇安全屋）自動轉做 v2：加水同燃料，其他進度照留
       const f = fresh();
       const heroes = { ...f.heroes };
       for (const [id, h] of Object.entries(s.heroes || {})) heroes[id] = { ...blank(), ...h };
-      return { ...f, ...s, res: { ...f.res, ...s.res }, heroes, cleared: { ...f.cleared, ...s.cleared } };
+      return { ...f, ...s, v: 2, res: { ...f.res, ...s.res }, heroes, cleared: { ...f.cleared, ...s.cleared } };
     }
   } catch {}
   return fresh();
@@ -82,9 +86,10 @@ export function unlockAll(s) {
 
 // 一局完：result = { win, loot:{food,...}, shards, charShards:{id:n}, recruits:[id], xp, squad:[{heroId, state}], mapId, street }
 export function applyResult(s, result) {
-  const mul = result.win ? 1 : 0.5; // 輸咗只帶返一半
+  const mul = result.keep ?? (result.win ? 1 : 0.5); // 輸咗只帶返一半（中地圖：撤離到就全數，死咗就冇）
+  const stock = result.stock || s.res;               // 帶返邊個據點
   const got = {};
-  for (const [k, v] of Object.entries(result.loot || {})) { got[k] = Math.round(v * mul); s.res[k] = (s.res[k] || 0) + got[k]; }
+  for (const [k, v] of Object.entries(result.loot || {})) { got[k] = Math.round(v * mul); stock[k] = (stock[k] || 0) + got[k]; }
   s.shards += result.shards || 0;
   for (const [id, n] of Object.entries(result.charShards || {})) H(s, id).shards += n;
   const joined = [];

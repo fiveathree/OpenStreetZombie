@@ -1,6 +1,6 @@
 // 小地圖場景：一條真實街道就係一條跑道。小隊沿街向前衝，左右拖揀行邊邊；
 // 真實路口有門（射得嘅加人門、乘人、減人、武器），喪屍由真實橫街同騎樓湧出嚟；路上有油桶、物資箱、被困倖存者；街尾有屍王。
-import { ROLES, levelMul } from '../stats.js';
+import { ROLES, levelMul, LOOT, POIS, RES_NAMES } from '../stats.js';
 import { zombieSprite, militiaSprite, frameOf, blit } from '../sprites.js';
 // 每隊兵嘅衫色（跟隊長職業）
 const TROOP_CLOTH = { tank: '#8a7350', medic: '#7d93a0', dps: '#56603e', control: '#bdb7a6', support: '#a8622e' };
@@ -97,7 +97,7 @@ function signsAlong(map, street) {
       const t = ((p.sx - a[0]) * vx + (p.sy - a[1]) * vy) / (len * len);
       if (t < 0 || t > 1) continue;
       const side = (vx * (p.sy - a[1]) - vy * (p.sx - a[0])) / len;
-      if (Math.abs(side) < 30 && p.name) out.push({ s: acc + t * len, side: Math.sign(side) || 1, name: p.name, type: p.type });
+      if (Math.abs(side) < 45 && p.name) out.push({ s: acc + t * len, side: Math.sign(side) || 1, name: p.name, type: p.type });
     }
     acc += len;
   }
@@ -110,6 +110,8 @@ export function createStreetScene(map, cfg = {}) {
   const L = Math.min(MAX_LEN, street.len);
   const juncs = junctions(map, street).filter(j => j.s > 40 && j.s < L - 70);
   const signs = signsAlong(map, street).filter(s => s.s < L);
+  // 街邊一排排都係舖頭：長段冇真實商店嘅地方，每 150 米加一間雜貨店做快搜點
+  for (let s = 70; s < L - 60; s += 150) if (!signs.some(g => Math.abs(g.s - s) < 60)) signs.push({ s, side: signs.length % 2 ? 1 : -1, name: '路邊雜貨店', type: 'store' });
   const effects = [];
   const st = {
     t: 0, s: 0, x: -LANE / 4, side: -1, kills: 0, over: null, toasts: [], loot: { food: 0, meds: 0, parts: 0, ammo: 0 }, shards: 0, charShards: {},
@@ -332,6 +334,13 @@ export function createStreetScene(map, cfg = {}) {
     for (const e of effects) if (e.t > 0) effects[j++] = e;
     effects.length = j;
 
+    // 快搜：衝過路邊商店就自動執少量（大約搜一次嘅三成）
+    for (const g of signs) if (!g.grabbed && LOOT[g.type] && st.s >= g.s) {
+      g.grabbed = true;
+      const got = Object.entries(LOOT[g.type].give).map(([k, v]) => { const a = Math.max(1, Math.round(v * 0.3)); st.loot[k] = (st.loot[k] || 0) + a; return `${RES_NAMES[k]} +${a}`; });
+      st.quick = (st.quick || 0) + 1;
+      toast(`快搜${POIS[g.type].label}「${g.name}」：${got.join('、')}`);
+    }
     if (!caps.some(c => c.alive)) { st.over = 'lose'; return; }
     if (st.s >= L && (!boss || boss.hp <= 0) && !finished) {
       finished = true;

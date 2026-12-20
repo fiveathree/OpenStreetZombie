@@ -4,7 +4,9 @@ import { createInput } from './input.js';
 import { createMidScene } from './scenes/mid.js';
 import { createStreetScene, pickStreet, TROOPS } from './scenes/street.js';
 import { createBigScene } from './scenes/big.js';
-import { MATCH_TIME, xpNeed, rollUpgrades, activeBonds, heroXpNeed, heroLevelCost, RES_NAMES, TREAT_COST, ULT_BOOST_LEVEL, BIG } from './stats.js';
+import { MATCH_TIME, xpNeed, rollUpgrades, activeBonds, heroXpNeed, heroLevelCost, RES_NAMES, RES_SHORT, TREAT_COST, ULT_BOOST_LEVEL, BIG } from './stats.js';
+import { RES, SITES, FAC, NEEDS, NEED_TASKS, GUARD_JOB, facCost, baseById, stockOf, heroBase, heroesAt, guardsOf, popOf, capOf, canPay, pay, newBase, needs, light, applyFix, shopsFor, saveShops, rollCast, checkCast, siegeTarget, nightConfig, applyNight, dawn, siteCandidates } from './base.js';
+import { drawPlan, drawOverview } from './base-ui.js';
 import { loadSave, writeSave, resetSave, canLevel, levelUp, treat, recruit, canRecruit, recruitNeed, owned, unlockAll, applyResult } from './save.js';
 import { loadCast, hero, castList, CORE, rollSurvivor, factionBonds } from './heroes.js';
 import { CHAPTERS, currentChapter, completeChapter } from './story.js';
@@ -176,74 +178,205 @@ function finishChapter(ch) {
   writeSave(save);
 }
 
-// ---- 安全屋 ----
+// ---- 安全屋（第 5 階段）：一個畫面睇晒：平面圖＋六樣需要＋物資；四個分頁：出擊、隊伍、建設、據點 ----
+// 一日：日頭揀目標出擊 → 返屋（黃昏）起設施 → 夜晚守屋（即時戰）→ 天亮結算 → 下一日
 const ROLE_LABEL = { tank: '坦克', medic: '醫療', dps: '輸出', control: '控場', support: '支援' };
-function teamIds() { return save.team.filter(id => save.heroes[id]?.owned && hero(id)).slice(0, 3); }
-function showSafehouse(msg) {
-  if (storyAuto()) return;
+const HOME_MAP = 'yancheng';
+let shTab = 'go', shBase = 'home', siteSel = null, escortPlan = null;
+const curBase = () => baseById(save, shBase) || save.bases[0];
+function teamIds() {
+  const b = curBase(), g = b?.guards || [];
+  return save.team.filter(id => save.heroes[id]?.owned && hero(id) && (!b || heroBase(save, id) === b.id) && !g.includes(id)).slice(0, 3);
+}
+const costTxt = c => Object.entries(c).map(([k, v]) => `${RES_NAMES[k]} ${v}`).join('、');
+const tag = H => `${H.rarity ? `<i class="rar r-${H.rarity}">${H.rarity}</i>` : ''}`;
+
+// 開局：喺鹽埕揀一棟真實住宅大廈做屋企
+async function pickHome(sel = null) {
   setMode('safe');
-  const chap = currentChapter(save);
-  const tab = cityTab || (MIDS[chap?.mission] || BIGS[chap?.mission])?.city || 'kh';
-  const team = teamIds();
-  const bonds = [...activeBonds(team).map(b => b.name), ...factionBonds(team).map(f => `陣營：${f.name}`)];
-  const street = maps.big ? pickStreet(maps.big, day).name : '今日嘅街';
-  const resRow = Object.entries(RES_NAMES).map(([k, n]) => `<div><span>${n}</span><b>${save.res[k]}</b></div>`).join('') + `<div><span>通用碎片</span><b>${save.shards}</b></div>`;
-  const tag = H => `${H.rarity ? `<i class="rar r-${H.rarity}">${H.rarity}</i>` : ''}`;
-  const teamCard = id => {
-    const H = hero(id), h = save.heroes[id], need = heroXpNeed(h.lvl), cost = heroLevelCost(h.lvl);
-    return `<div class="hero on" data-act="drop" data-r="${id}">
-      <b>${tag(H)}${esc(H.name)} <em>Lv${h.lvl}</em></b><span>${esc(H.job)}・${ROLE_LABEL[H.role]}${H.core ? '' : '・屍城日誌'}${h.lvl >= ULT_BOOST_LEVEL ? '・大招強化' : ''}</span>
-      <i class="bar"><em style="width:${Math.min(100, h.xp / need * 100)}%"></em></i>
-      ${h.injured ? `<small class="hurt">受傷：血 −30%</small><button data-act="treat" data-r="${id}" ${save.res.meds >= TREAT_COST.meds ? '' : 'disabled'}>醫好（藥品 ${TREAT_COST.meds}）</button>` : ''}
-      ${h.xp >= need ? `<button data-act="level" data-r="${id}" ${canLevel(save, id) ? '' : 'disabled'}>升級（食物 ${cost.food}、藥品 ${cost.meds}）</button>` : `<small>經驗 ${h.xp}/${need}</small>`}
-    </div>`;
+  card.className = 'card sh'; ov.hidden = false;
+  if (!maps[HOME_MAP]) card.innerHTML = '<p>載入緊地圖…</p>';
+  const map = await getMap(HOME_MAP), homes = map.homes.slice(0, 12);
+  card.innerHTML = `<p class="eyebrow">末日第一日・高雄鹽埕</p><h2>揀你屋企</h2>
+    <p class="tiny">喺地圖揀一棟真實住宅，你屋企就係入面其中一個單位：第一間安全屋（1–4 人），屋企有少量存糧。之後可以清成棟大廈（5–15 人）。</p>
+    <div class="ovw"><canvas id="ovw"></canvas><div class="ovSide">${sel == null ? '<small>撳地圖上嘅方格揀一棟</small>' : `<b>${esc(homes[sel].name)}</b><small>由呢度開始。夜晚守屋就喺呢棟樓門口條街。</small><button class="go" id="go">就喺呢度</button>`}</div></div>`;
+  const cv = $('#ovw'), at = drawOverview(cv, map, { bases: [] }, homes, homes[sel]);
+  cv.onclick = e => { const r = cv.getBoundingClientRect(), p = at(e.clientX - r.left, e.clientY - r.top); let bi = -1, bd = 40; homes.forEach((h, i) => { const d = Math.hypot(h.x - p.x, h.y - p.y); if (d < bd) { bd = d; bi = i; } }); if (bi >= 0) pickHome(bi); };
+  if (sel != null) $('#go').onclick = () => {
+    const h = homes[sel];
+    save.bases = [newBase('home', HOME_MAP, h.x, h.y, h.name)];
+    save.day ||= 1; save.phase = 'day'; rollCast(save); writeSave(save);
+    showSafehouse('呢度就係你屋企。出去搜物資，返嚟起設施，夜晚守住門口！');
   };
-  const empty = `<div class="hero empty"><span>撳下面嘅人加入</span></div>`;
-  const reserve = owned(save).filter(id => !team.includes(id)).sort((a, b) => save.heroes[b].lvl - save.heroes[a].lvl);
-  const chip = id => { const H = hero(id), h = save.heroes[id]; return `<button class="chip" data-act="pick" data-r="${id}">${tag(H)}${esc(H.name)}<span>${ROLE_LABEL[H.role]} Lv${h.lvl}${h.injured ? '・傷' : ''}</span></button>`; };
-  const recruitable = Object.keys(save.heroes).filter(id => hero(id) && !save.heroes[id].owned && (save.heroes[id].shards > 0 || CORE[id]))
-    .sort((a, b) => (save.heroes[b].shards / recruitNeed(b)) - (save.heroes[a].shards / recruitNeed(a)));
-  const rchip = id => { const H = hero(id), h = save.heroes[id], need = recruitNeed(id); return `<button class="chip rec" data-act="recruit" data-r="${id}" ${canRecruit(save, id) ? '' : 'disabled'} title="${esc(H.bio || H.job)}">${tag(H)}${esc(H.name)}<span>${ROLE_LABEL[H.role]}・碎片 ${h.shards}/${need}</span></button>`; };
-  const zbOwned = owned(save).filter(id => !CORE[id]).length;
-  const mission = (id, title, desc, ok, why) => {
-    const main = chap?.mission === id, open = ok || main;
-    return `<button class="mission${main ? ' main' : ''}" data-go="${id}" ${open ? '' : 'disabled'}>${main ? '<em>主線</em>' : ''}<b>${title}</b><span>${open ? desc : why}</span></button>`;
-  };
-  card.className = 'card wide';
+}
+
+function showSafehouse(msg = '') {
+  if (storyAuto()) return;
+  if (!save.bases.length) return pickHome();
+  if (save.phase === 'dawn') return showDawn();
+  if (!save.cast || save.cast.day !== save.day) { rollCast(save); writeSave(save); }
+  setMode('safe');
+  const b = curBase(); shBase = b.id;
+  const st = stockOf(save, b), N = needs(save, b), dusk = save.phase === 'dusk';
+  const TABS = [['go', '出擊'], ['team', '隊伍'], ['build', '建設'], ['bases', '據點']];
+  card.className = 'card sh';
   card.innerHTML = `
-    <p class="eyebrow">安全屋・第 ${save.runs + 1} 次出擊</p>
-    ${chap ? `<div class="quest"><b>主線　${esc(chap.title)}</b><span>${esc(fillText(chap.goal || ''))}</span></div>` : '<div class="quest"><b>主線：全部章節完</b><span>所有地圖可以自由出擊</span></div>'}
-    <div class="res">${resRow}</div>
-    <h3>出擊隊伍（3 個；大地圖會多帶 1 個後備）</h3>
-    <div class="heroes">${team.map(teamCard).join('')}${empty.repeat(Math.max(0, 3 - team.length))}</div>
-    <p class="bonds">${bonds.length ? '羈絆：' + bonds.map(b => `<b>${esc(b)}</b>`).join('、') : '羈絆：未有（例如消防員＋化學老師，或者兩個同陣營）'}</p>
-    ${reserve.length ? `<div class="chips"><small>後備</small>${reserve.slice(0, 12).map(chip).join('')}</div>` : ''}
-    ${recruitable.length ? `<div class="chips"><small>招募</small>${recruitable.slice(0, 8).map(rchip).join('')}</div>` : ''}
-    <p class="tiny">屍城日誌角色：已招募 ${zbOwned}/${castList().length}。救倖存者有佢哋嘅專屬碎片，運氣好仲會即刻加入幫手。</p>
-    <h3>出擊</h3>
-    <div class="cities">${CITIES.map(([c, n]) => `<button class="city${c === tab ? ' on' : ''}" data-city="${c}" ${cityOpen(c) ? '' : 'disabled'}>${n}${cityOpen(c) ? '' : '<small>未開</small>'}</button>`).join('')}</div>
-    <div class="missions">
-      ${mission('street', '小地圖：街道衝鋒', `今日：${esc(street)}・1–2 分鐘・賺資源同碎片`, true)}
-      ${Object.entries(MIDS).filter(([, M]) => M.city === tab).map(([id, M]) => mission(id, '中地圖：' + M.name + (save.cleared[id] ? ' ✓' : ''), M.desc + '・撐 5 分鐘', mapOpen(id), M.need ? `過咗${M.need === 'big' ? '愛河大戰' : MIDS[M.need].name}先開` : '跟主線解鎖')).join('')}
-      ${Object.entries(BIGS).filter(([, B]) => B.city === tab).map(([id, B]) => mission(id, '大地圖：' + B.name + (save.cleared[id] ? ' ✓' : ''), B.desc, mapOpen(id), B.why || '跟主線解鎖')).join('')}
+    <header class="shTop">
+      <b>第 ${save.day} 日・${dusk ? '黃昏' : '日頭'}</b>
+      ${save.bases.length > 1 ? `<select id="baseSel">${save.bases.map(x => `<option value="${x.id}"${x.id === b.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select>` : `<span class="bn">${esc(b.name)}・${SITES[b.type].name}</span>`}
+      <span class="cast"><em>末日廣播</em>${esc(save.cast.text)}${save.cast.done ? '・已完成' : ''}</span>
+    </header>
+    <div class="shGrid">
+      <section class="shL">
+        <canvas id="plan"></canvas>
+        <div class="needs">${Object.entries(NEEDS).map(([k, n]) => `<div class="nd ${light(N[k])}"><i></i><span>${n}</span><b>${N[k]}</b></div>`).join('')}</div>
+        <div class="stock">${RES.map(r => `<div><span>${RES_NAMES[r]}</span><b>${Math.floor(st[r])}</b></div>`).join('')}<div><span>人數</span><b>${popOf(save, b)}/${capOf(b)}</b></div></div>
+      </section>
+      <section class="shR">
+        <nav class="tabs">${TABS.map(([k, n]) => `<button data-tab="${k}" class="${shTab === k ? 'on' : ''}">${n}</button>`).join('')}</nav>
+        <div class="tabBody">${{ go: tabGo, team: tabTeam, build: tabBuild, bases: tabBases }[shTab](b)}</div>
+      </section>
     </div>
-    ${msg ? `<p class="msg">${msg}</p>` : ''}
-    <p class="tiny"><button class="link" id="cheat">全部解鎖（試玩用）</button>・<button class="link" id="wipe">重置存檔</button></p>`;
+    <footer class="shBot">${msg ? `<p class="msg">${msg}</p>` : ''}${dusk ? `<button class="go" id="night">夜晚守屋：${esc(siegeTarget(save).name)}${save.bases.length > 1 ? '（被圍攻求救）' : ''}</button>` : `<p class="tiny">${save.today?.text ? esc(save.today.text) + '。' : ''}揀好隊伍同留守，揀一個目標出擊。</p>`}
+      <p class="tiny"><button class="link" id="cheat">全部解鎖（試玩用）</button>・<button class="link" id="wipe">重置存檔</button></p></footer>`;
   ov.hidden = false;
+  drawPlan($('#plan'), b);
+  const re = m => showSafehouse(m);
+  card.querySelectorAll('[data-tab]').forEach(el => el.onclick = () => { shTab = el.dataset.tab; re(); });
+  $('#baseSel')?.addEventListener('change', e => { shBase = e.target.value; siteSel = null; re(); });
+  $('#night')?.addEventListener('click', () => start('night'));
   card.querySelectorAll('[data-act]').forEach(el => el.addEventListener('click', e => {
     e.stopPropagation();
     const id = el.dataset.r, act = el.dataset.act;
-    if (act === 'pick') { save.team = [...teamIds(), id].slice(-3); writeSave(save); }
-    else if (act === 'drop') { save.team = teamIds().filter(x => x !== id); writeSave(save); }
+    if (act === 'pick') { b.guards = (b.guards || []).filter(x => x !== id); save.team = [...teamIds(), id].slice(-3); }
+    else if (act === 'drop') save.team = teamIds().filter(x => x !== id);
+    else if (act === 'guard') { const g = new Set(b.guards || []); g.has(id) ? g.delete(id) : g.add(id); b.guards = [...g]; save.team = save.team.filter(x => !g.has(x)); }
     else if (act === 'level') levelUp(save, id);
     else if (act === 'treat') treat(save, id);
-    else if (act === 'recruit') { if (recruit(save, id)) { save.team = [...teamIds(), id].slice(-3); writeSave(save); return showSafehouse(`${esc(hero(id).name)} 加入咗！`); } }
-    showSafehouse();
+    else if (act === 'recruit') { if (recruit(save, id)) { save.team = [...teamIds(), id].slice(-3); writeSave(save); return re(`${esc(hero(id).name)} 加入咗！`); } }
+    writeSave(save); re();
   }));
-  card.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { cityTab = null; startMission(b.dataset.go); });
-  card.querySelectorAll('[data-city]').forEach(b => b.onclick = e => { e.stopPropagation(); cityTab = b.dataset.city; showSafehouse(); });
-  $('#cheat').onclick = () => { for (const id in { ...MIDS, ...BIGS }) save.cleared[id] = true; unlockAll(save); showSafehouse('已經全部解鎖：資源 300、通用碎片 30。'); };
-  $('#wipe').onclick = () => { if (confirm('重置存檔？所有進度會清走。')) { save = resetSave(); showSafehouse('存檔已重置。'); } };
+  card.querySelectorAll('[data-fac]').forEach(el => el.onclick = () => {
+    const k = el.dataset.fac, lvl = b.fac[k] || 0, cost = facCost(k, lvl);
+    if (!canPay(st, cost)) return;
+    pay(st, cost); b.fac[k] = lvl + 1; writeSave(save); re(`起好${FAC[k].name}（${lvl + 1} 級）`);
+  });
+  card.querySelectorAll('[data-go]').forEach(el => el.onclick = () => { cityTab = null; startMission(el.dataset.go); });
+  card.querySelectorAll('[data-city]').forEach(el => el.onclick = e => { e.stopPropagation(); cityTab = el.dataset.city; re(); });
+  // 據點總覽
+  const cv = $('#ovw');
+  if (cv && !maps[b.map]) getMap(b.map).then(() => showSafehouse(msg));
+  else if (cv) {
+    const map = maps[b.map], sites = siteCandidates(map, save), at = drawOverview(cv, map, save, sites, siteSel);
+    cv.onclick = e => {
+      const r = cv.getBoundingClientRect(), p = at(e.clientX - r.left, e.clientY - r.top);
+      const hit = [...save.bases, ...sites].map(o => [o, Math.hypot(o.x - p.x, o.y - p.y)]).sort((a, c) => a[1] - c[1])[0];
+      siteSel = hit && hit[1] < 40 ? hit[0] : null; re();
+    };
+    $('#escort')?.addEventListener('click', () => {
+      const n = Math.max(0, Math.min(b.pop, +$('#np').value || 0)), leader = $('#lead').value;
+      const give = Object.fromEntries(RES.map(r => [r, Math.floor(st[r] / 4)]));
+      escortPlan = { site: siteSel, leader, pop: n, give, from: b.id };
+      start('escort');
+    });
+    card.querySelectorAll('[data-tr]').forEach(el => el.onclick = () => {
+      const to = baseById(save, $('#tto').value), k = el.dataset.tr, src = stockOf(save, b), dst = stockOf(save, to);
+      const risky = Math.random() < 0.1;
+      if (k === 'pop') { if (b.pop < 1) return; b.pop--; if (!risky) to.pop++; }
+      else { const a = Math.min(10, Math.floor(src[k])); if (!a) return; src[k] -= a; dst[k] += risky ? Math.round(a * 0.7) : a; }
+      writeSave(save); re(risky ? '運送路上遇屍：冇咗少少' : `已經調去${esc(to.name)}`);
+    });
+  }
+  $('#cheat').onclick = () => { for (const id in { ...MIDS, ...BIGS }) save.cleared[id] = true; unlockAll(save); re('已經全部解鎖：資源 300、通用碎片 30。'); };
+  $('#wipe').onclick = () => { if (confirm('重置存檔？所有進度會清走。')) { save = resetSave(); shBase = 'home'; siteSel = null; showSafehouse('存檔已重置。'); } };
+}
+
+// 出擊分頁：需要變任務、今日事件、主線、各城市地圖
+function tabGo(b) {
+  if (save.phase === 'dusk') return '<p class="tiny">今日已經出咗擊。用物資喺「建設」起設施、喺「隊伍」揀邊個留守，然後夜晚守屋。</p>';
+  const chap = currentChapter(save), N = needs(save, b), typhoon = save.today?.event === 'typhoon';
+  const tab = cityTab || (MIDS[chap?.mission] || BIGS[chap?.mission])?.city || 'kh';
+  const street = maps.big ? pickStreet(maps.big, day).name : '今日嘅街';
+  const mission = (id, title, desc, ok, why, cls = '') => {
+    const main = chap?.mission === id, open = ok || main;
+    return `<button class="mission${main ? ' main' : ''}${cls}" data-go="${id}" ${open ? '' : 'disabled'}>${main ? '<em>主線</em>' : ''}<b>${title}</b><span>${open ? desc : why}</span></button>`;
+  };
+  const special = [];
+  for (const k of Object.keys(NEED_TASKS)) if (N[k] < 40) special.push(mission('task:' + k, `${NEEDS[k]}唔夠：${NEED_TASKS[k].title}`, NEED_TASKS[k].desc, true, '', ' need'));
+  if (save.today?.event === 'airdrop' && !save.today.doneEv) special.push(mission('ev:airdrop', '空投', '行到空投位置企 6 秒，攞走物資', true, '', ' need'));
+  if (save.today?.event === 'sos' && !save.today.doneEv) special.push(mission('ev:sos', '倖存者求救', '去救佢哋：會跟你返屋', true, '', ' need'));
+  if (b.type === 'home') special.push(mission('ev:clear', '清成棟大廈', '逐層清樓：容量 4 → 15，天台可以種菜儲水', true, ''));
+  return `${chap ? `<div class="quest"><b>主線　${esc(chap.title)}</b><span>${esc(fillText(chap.goal || ''))}</span></div>` : ''}
+    ${special.length ? `<div class="missions">${special.join('')}</div>` : ''}
+    <div class="cities">${CITIES.map(([c, n]) => `<button class="city${c === tab ? ' on' : ''}" data-city="${c}" ${cityOpen(c) ? '' : 'disabled'}>${n}${cityOpen(c) ? '' : '<small>未開</small>'}</button>`).join('')}</div>
+    <div class="missions">
+      ${mission('street', '小地圖：街道衝鋒', `今日：${esc(street)}・路邊商店快搜`, !typhoon, '颱風：今日出唔到遠路')}
+      ${Object.entries(MIDS).filter(([, M]) => M.city === tab).map(([id, M]) => mission(id, '搜刮：' + M.name + (save.cleared[id] ? ' ✓' : ''), M.desc + '・搜店、撤離', mapOpen(id), M.need ? `過咗${M.need === 'big' ? '愛河大戰' : MIDS[M.need].name}先開` : '跟主線解鎖')).join('')}
+      ${Object.entries(BIGS).filter(([, B]) => B.city === tab).map(([id, B]) => mission(id, '大地圖：' + B.name + (save.cleared[id] ? ' ✓' : ''), B.desc, mapOpen(id) && !typhoon, typhoon ? '颱風：今日出唔到遠路' : B.why || '跟主線解鎖')).join('')}
+    </div>`;
+}
+
+// 隊伍分頁：出擊 3 個；其他人可以留守（按職業自動做嘢，留守就唔可以出擊）
+function tabTeam(b) {
+  const team = teamIds(), guards = guardsOf(save, b);
+  const bonds = [...activeBonds(team).map(x => x.name), ...factionBonds(team).map(f => `陣營：${f.name}`)];
+  const teamCard = id => {
+    const H = hero(id), h = save.heroes[id], need = heroXpNeed(h.lvl), cost = heroLevelCost(h.lvl);
+    return `<div class="hero on" data-act="drop" data-r="${id}"><b>${tag(H)}${esc(H.name)} <em>Lv${h.lvl}</em></b><span>${esc(H.job)}・${ROLE_LABEL[H.role]}</span>
+      ${h.injured ? `<button data-act="treat" data-r="${id}" ${stockOf(save, b).meds >= TREAT_COST.meds ? '' : 'disabled'}>受傷・醫好（藥 ${TREAT_COST.meds}）</button>` : ''}
+      ${h.xp >= need ? `<button data-act="level" data-r="${id}" ${canLevel(save, id) ? '' : 'disabled'}>升級（食 ${cost.food}、藥 ${cost.meds}）</button>` : `<i class="bar"><em style="width:${Math.min(100, h.xp / need * 100)}%"></em></i>`}</div>`;
+  };
+  const here = heroesAt(save, b).filter(id => !team.includes(id)).sort((x, y) => save.heroes[y].lvl - save.heroes[x].lvl);
+  const chip = id => { const H = hero(id), h = save.heroes[id], g = guards.includes(id); return `<span class="chipw"><button class="chip" data-act="pick" data-r="${id}">${tag(H)}${esc(H.name)}<span>${ROLE_LABEL[H.role]} Lv${h.lvl}${h.injured ? '・傷' : ''}${g ? '・' + GUARD_JOB[H.role] : ''}</span></button><button class="gd${g ? ' on' : ''}" data-act="guard" data-r="${id}">${g ? '留守中' : '留守'}</button></span>`; };
+  const recruitable = Object.keys(save.heroes).filter(id => hero(id) && !save.heroes[id].owned && (save.heroes[id].shards > 0 || CORE[id])).sort((x, y) => (save.heroes[y].shards / recruitNeed(y)) - (save.heroes[x].shards / recruitNeed(x)));
+  const rchip = id => { const H = hero(id), h = save.heroes[id]; return `<button class="chip rec" data-act="recruit" data-r="${id}" ${canRecruit(save, id) ? '' : 'disabled'}>${tag(H)}${esc(H.name)}<span>碎片 ${h.shards}/${recruitNeed(id)}</span></button>`; };
+  return `<div class="heroes">${team.map(teamCard).join('')}${'<div class="hero empty"><span>撳下面嘅人加入</span></div>'.repeat(Math.max(0, 3 - team.length))}</div>
+    <p class="bonds">${bonds.length ? '羈絆：' + bonds.map(x => `<b>${esc(x)}</b>`).join('、') : '羈絆：未有'}</p>
+    ${here.length ? `<div class="chips"><small>喺度</small>${here.slice(0, 10).map(chip).join('')}</div>` : ''}
+    ${recruitable.length ? `<div class="chips"><small>招募</small>${recruitable.slice(0, 5).map(rchip).join('')}</div>` : ''}
+    <p class="tiny">留守：醫療醫傷者、坦克修路障、控場清潔、支援執物資、輸出守夜。仲有 ${b.pop || 0} 個普通倖存者住喺度。</p>`;
+}
+
+// 建設分頁：起設施（擺入平面圖）
+function tabBuild(b) {
+  const st = stockOf(save, b), T = SITES[b.type];
+  return `<div class="facs">${Object.entries(FAC).map(([k, F]) => {
+    const lvl = b.fac[k] || 0, cost = facCost(k, lvl), max = lvl >= F.max, noRoof = F.roof && !T.roof, ok = !max && !noRoof && canPay(st, cost);
+    return `<button class="fac" data-fac="${k}" ${ok ? '' : 'disabled'} title="${esc(F.desc)}"><b><i>${F.ch}</i>${F.name}<em>${lvl}/${F.max}</em></b><span>${max ? '最高級' : noRoof ? '要有天台（清成棟大廈）' : costTxt(cost)}</span><small>${F.desc}</small></button>`;
+  }).join('')}</div>`;
+}
+
+// 據點分頁：總覽地圖、評分、開新據點（護送）、調物資同人
+function tabBases(b) {
+  const total = save.bases.reduce((a, x) => a + popOf(save, x), 0);
+  let side = '<small>撳地圖：方格係可以開據點嘅地點，圓係你嘅據點（下面六粒燈 = 六樣需要）。</small>';
+  if (siteSel?.id) {
+    const x = baseById(save, siteSel.id), others = save.bases.filter(o => o.id !== x.id), n = needs(save, x);
+    side = `<b>${esc(x.name)}</b><span>${SITES[x.type].name}・${popOf(save, x)}/${capOf(x)} 人</span>
+      <div class="needs mini">${Object.entries(NEEDS).map(([k, nm]) => `<div class="nd ${light(n[k])}"><i></i><span>${nm}</span></div>`).join('')}</div>
+      ${x.id === b.id && others.length ? `<label>調去 <select id="tto">${others.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select></label><div class="tr">${RES.map(r => `<button data-tr="${r}">10 ${RES_NAMES[r]}</button>`).join('')}<button data-tr="pop">1 個人</button></div><small>運送有風險：一成機會路上冇咗少少</small>` : x.id !== b.id ? '<small>喺上面揀返呢個據點先調得物資</small>' : ''}`;
+  } else if (siteSel) {
+    const c = siteSel, T = SITES[c.type], sc = c.score, leaders = heroesAt(save, b).filter(id => id !== 'player');
+    side = `<b>${esc(c.name)}</b><span>${T.name}：${T.desc}</span>
+      <div class="score"><span>出入口 ${sc.exits}</span><span>容量 ${sc.cap}</span><span>附近商店 ${sc.near}</span><span>隱蔽 ${'★'.repeat(sc.hide)}</span><span>離據點 ${sc.dist} 米</span></div>
+      ${save.phase !== 'day' ? '<small>聽日日頭先護送得</small>' : total < 6 ? '<small>總人數要有 6 個先開得新據點（救倖存者、清成棟大廈）</small>' : !leaders.length ? '<small>要有一個隊友做隊長</small>'
+        : `<label>隊長 <select id="lead">${leaders.map(id => `<option value="${id}">${esc(hero(id).name)}</option>`).join('')}</select></label><label>帶幾多人 <input id="np" type="number" min="0" max="${b.pop}" value="${Math.min(3, b.pop)}"></label><small>帶走呢度四分一物資；護送路上要打（中地圖）</small><button class="go" id="escort">護送出發</button>`}`;
+  }
+  return `<div class="ovw"><canvas id="ovw"></canvas><div class="ovSide">${side}</div></div>`;
+}
+
+// 天光結算
+function showDawn() {
+  setMode('safe');
+  const { report, event } = dawn(save);
+  writeSave(save);
+  card.className = 'card';
+  card.innerHTML = `<p class="eyebrow">天光・第 ${save.day} 日</p><h2>${esc(event.text)}</h2>
+    ${report.map(({ base, lines }) => `<div class="dawn"><b>${esc(base.name)}</b><span>${lines.map(esc).join('・')}</span></div>`).join('')}
+    <p class="tiny">末日廣播：${esc(save.cast.text)}</p><button class="go" id="go">開始新一日</button>`;
+  ov.hidden = false;
+  $('#go').onclick = () => showSafehouse();
+  $('#go').focus();
 }
 
 // ---- 開波 ----
@@ -269,17 +402,30 @@ async function start(id, chapter = null) {
     if (id === 'street') {
       const map = await getMap('big');
       scene = createStreetScene(map, { day, captains: team.map(spec), rescue: rescueRoll });
-      runInfo = { id, kind: 'street', team };
+      runInfo = { id, kind: 'street', team, base: curBase().id };
     } else if (BIGS[id]) {
       const map = await getMap(id);
       const extra = owned(save).filter(r => !team.includes(r) && !save.heroes[r].injured).slice(0, 1);
       const four = [...team, ...extra];
-      scene = createBigScene(map, { team: [{ role: 'player' }, ...four.map(spec)], maxZombies: mobile ? 200 : 280, spots: BIGS[id].spots, hard: BIGS[id].hard });
-      runInfo = { id, kind: 'big', team: four };
+      const home = baseById(save, 'home');
+      scene = createBigScene(map, { team: [{ role: 'player' }, ...four.map(spec)], maxZombies: mobile ? 200 : 280, spots: BIGS[id].spots, hard: BIGS[id].hard, home: home && { barricade: home.fac.barricade || 0, tower: home.fac.tower || 0 } });
+      runInfo = { id, kind: 'big', team: four, base: curBase().id };
     } else {
-      const map = await getMap(id), M = MIDS[id];
-      scene = createMidScene(map, { team: [{ role: 'player' }, ...team.map(spec)], night: M.night, hard: M.hard, maxZombies: mobile ? 170 : 240, mapId: id });
-      runInfo = { id, kind: 'mid', team };
+      const special = id.includes(':') || id === 'night' || id === 'escort';
+      let b = curBase();
+      if (id === 'night') b = siegeTarget(save);
+      const mapId = special ? b.map : id, M = MIDS[mapId], map = await getMap(mapId);
+      const cfg = { team: [{ role: 'player' }, ...team.map(spec)], night: M.night, hard: M.hard, maxZombies: mobile ? 170 : 240, mapId, shops: shopsFor(save, mapId) };
+      const info = { id, kind: 'mid', team, mapId, base: b.id };
+      const far = () => { for (let k = 0; k < 200; k++) { const c = map.cellCenter(map.cells[(Math.random() * map.cells.length) | 0]); if (Math.hypot(c.x - map.start.x, c.y - map.start.y) > 90) return c; } return map.start; };
+      if (id.startsWith('task:')) { const T = NEED_TASKS[id.slice(5)]; cfg.task = T.task; if (T.duration) cfg.duration = T.duration; info.need = id.slice(5); }
+      else if (id === 'ev:airdrop') Object.assign(cfg, { mode: 'goal', goal: { ...far(), label: '空投', hold: 6 } });
+      else if (id === 'ev:sos') Object.assign(cfg, { mode: 'goal', goal: { ...far(), label: '求救嘅人', hold: 5 } });
+      else if (id === 'ev:clear') Object.assign(cfg, { mode: 'goal', goal: { x: b.x, y: b.y, label: '清樓', hold: 25 } });
+      else if (id === 'escort') { Object.assign(cfg, { mode: 'goal', startAt: { x: b.x, y: b.y }, goal: { x: escortPlan.site.x, y: escortPlan.site.y, label: '新據點', hold: 5 } }); info.escort = escortPlan; }
+      else if (id === 'night') { const nc = nightConfig(save, b); Object.assign(cfg, { mode: 'defend', night: true, hard: nc.hard, startAt: { x: b.x, y: b.y }, defend: nc }); }
+      scene = createMidScene(map, cfg);
+      runInfo = info;
     }
   } catch (err) { showSafehouse('載入失敗：' + esc(err.message)); return; }
   scene.setZoom?.(zoomSaved);
@@ -319,30 +465,55 @@ function showEnd() {
   const recruits = members.filter(m => m.guest && m.state !== 'dead' && (kind !== 'big' || (m.deaths || 0) < 2)).map(m => m.heroId); // 即時加入又捱到最後：正式入隊
   const xp = kind === 'street' ? 30 + s.kills * 0.2 : kind === 'big' ? (win ? 200 : 80) + s.kills * 0.1 : (win ? 80 : 30) + s.kills * 0.05;
   const loot = { ...s.loot };
-  if (kind === 'mid' && win) { loot.food += 30; loot.meds += 12; loot.parts += 15; loot.ammo += 15; }
-  if (kind === 'big' && win) { loot.food += 80; loot.meds += 40; loot.parts += 50; loot.ammo += 50; }
+  if (kind === 'big' && win) { loot.food += 80; loot.water += 40; loot.meds += 40; loot.parts += 50; loot.ammo += 50; }
   const shards = (s.shards || 0) + (kind === 'big' && win ? 3 : 0);
-  const { got, joined } = applyResult(save, { win, loot, shards, charShards: s.charShards, recruits, xp: Math.round(xp), squad: squadOut, mapId: kind === 'street' ? null : runInfo.id, street: kind === 'street' && win ? 1 : 0 });
+  // 中地圖搜刮：行到撤離點先帶到返屋（撐夠鐘 = 過關，未夠鐘 = 撤退）；死咗背包冇晒
+  const md = kind === 'mid' ? s.mode : null, extracted = md === 'loot' && (s.over === 'win' || s.over === 'retreat');
+  const b = baseById(save, runInfo.base) || save.bases[0], stock = stockOf(save, b), extra = [];
+  if (md) saveShops(save, runInfo.mapId, scene.pois);
+  const keep = md === 'loot' ? (extracted ? 1 : 0) : md ? (win ? 1 : 0.5) : undefined;
+  const { got, joined } = applyResult(save, { win, keep, stock, loot, shards, charShards: s.charShards, recruits, xp: Math.round(xp), squad: squadOut, mapId: kind === 'street' || runInfo.mapId !== runInfo.id && kind === 'mid' ? null : runInfo.id, street: kind === 'street' && win ? 1 : 0 });
+  if (extracted && s.rescued) { b.pop += s.rescued; extra.push(`救到嘅 ${s.rescued} 個倖存者跟咗你返屋`); }
+  if (runInfo.need && extracted && s.task?.done) { applyFix(save, b, runInfo.need); extra.push(`${NEEDS[runInfo.need]}補返啲`); }
+  if (md === 'goal' && win) {
+    if (runInfo.id === 'ev:airdrop') { for (const [k, v] of Object.entries({ food: 10, water: 10, meds: 6, parts: 8, ammo: 8 })) stock[k] += v; save.today.doneEv = true; extra.push('空投：食物、水、藥、零件、彈藥'); }
+    if (runInfo.id === 'ev:sos') { b.pop += 2; b.mor = Math.min(100, b.mor + 10); save.today.doneEv = true; extra.push('救到 2 個倖存者，佢哋搬咗入嚟住'); }
+    if (runInfo.id === 'ev:clear') { b.type = 'building'; b.fac.beds = Math.max(b.fac.beds || 0, 1); extra.push('成棟大廈清好！容量大咗，天台可以種菜儲水'); }
+    if (runInfo.escort) {
+      const e = runInfo.escort, from = baseById(save, e.from), nb = newBase(e.site.type, from.map, e.site.x, e.site.y, e.site.name);
+      nb.pop = e.pop; from.pop -= e.pop; save.heroes[e.leader].base = nb.id; nb.guards = [e.leader];
+      for (const [k, v] of Object.entries(e.give)) { const fs = stockOf(save, from), a = Math.min(v, Math.floor(fs[k])); fs[k] -= a; nb.stock[k] += a; }
+      save.bases.push(nb); extra.push(`新據點「${nb.name}」開咗！${hero(e.leader).name}做隊長`);
+    }
+  } else if (runInfo.escort) { const e = runInfo.escort, from = baseById(save, e.from), l = Math.ceil(e.pop / 2); from.pop -= l; extra.push(`護送失敗：${l} 個倖存者冇咗`); }
+  if (md === 'defend') { const left = scene.door.hp / scene.door.maxHp; extra.push(...applyNight(save, b, win, left)); runInfo.doorLeft = left; }
+  const castGot = checkCast(save, { kills: s.kills, shops: (s.shops || 0) + (s.quick || 0), bag: md === 'loot' ? got : kind === 'street' ? got : {}, bagFull: md === 'loot' && extracted && s.bagUsed() >= s.cap - 0.5, rescued: s.rescued || 0, night: md === 'defend', breach: s.breach, doorLeft: runInfo.doorLeft });
+  if (castGot) extra.push('末日廣播任務完成：' + Object.entries(castGot).map(([k, v]) => `${RES_NAMES[k]} +${v}`).join('、'));
+  save.phase = md === 'defend' ? 'dawn' : 'dusk';
+  writeSave(save);
   const hurtNow = squadOut.filter(m => m.state === 'dead').map(m => hero(m.heroId)?.name).filter(Boolean);
   const found = Object.entries(s.charShards || {}).map(([id, n]) => `${hero(id)?.name}（${hero(id)?.rarity}）×${n}`);
-  const title = kind === 'street' ? (win ? `衝到 ${esc(s.street)} 街尾！` : '小隊全滅') : kind === 'big' ? (win ? '打爆咗喪屍巢穴！' + BIGS[runInfo.id].won : '主城失守') : (win ? `過關！${esc(MIDS[runInfo.id].name)}暫時安全` : '全軍覆沒');
+  const title = kind === 'street' ? (win ? `衝到 ${esc(s.street)} 街尾！` : '小隊全滅') : kind === 'big' ? (win ? '打爆咗喪屍巢穴！' + BIGS[runInfo.id].won : '主城失守')
+    : md === 'defend' ? (win ? '守住咗！天就光' : s.breach ? '路障被打爛，屍衝咗入屋' : '守唔住')
+    : md === 'goal' ? (win ? '任務完成' : '任務失敗') : extracted ? (win ? `撤離成功！${esc(MIDS[runInfo.mapId].name)}` : '提早撤退：物資照帶返屋') : '全滅：背包冇晒';
   const stat = kind === 'street' ? `<div><span>跑咗</span><b>${Math.round(s.s)} 米</b></div><div><span>擊殺</span><b>${s.kills}</b></div>`
     : `<div><span>${kind === 'big' ? '打咗' : '撐咗'}</span><b>${mmss(s.t)}</b></div><div><span>擊殺</span><b>${s.kills}</b></div>`;
   const ch = runInfo.chapter;
   if (ch && win) finishChapter(ch);
   card.className = 'card';
   card.innerHTML = `
-    <p class="eyebrow">${win ? '任務完成' : '任務失敗・資源只帶返一半'}</p>
+    <p class="eyebrow">${md === 'loot' ? (extracted ? '帶返屋：' + esc(b.name) : '冇撤離到') : win ? '任務完成' : '任務失敗・資源只帶返一半'}</p>
     ${ch ? `<p class="msg">${win ? '主線完成：' + esc(ch.title) : esc(ch.lose || '')}</p>` : ''}
     ${ch && win && ch.reward?.hero ? `<p class="msg">${esc(hero(ch.reward.hero)?.name || "新隊友")} 加入咗隊伍！</p>` : ''}
     <h2>${title}</h2>
     <div class="res">${stat}${Object.entries(got).filter(([, v]) => v).map(([k, v]) => `<div><span>${RES_NAMES[k]}</span><b>+${v}</b></div>`).join('')}${shards ? `<div><span>通用碎片</span><b>+${shards}</b></div>` : ''}</div>
     <p>每個隊友經驗 +${Math.round(xp)}。${hurtNow.length ? `受傷：${esc(hurtNow.join('、'))}（下一場抖一場，或者帶傷上陣）` : ''}</p>
     ${found.length ? `<p>救到嘅屍城日誌角色（專屬碎片）：${esc(found.join('、'))}</p>` : ''}
+    ${extra.map(t => `<p class="msg">${esc(t)}</p>`).join('')}
     ${joined.length ? `<p class="msg">正式入隊：${esc(joined.map(id => hero(id).name).join('、'))}！</p>` : ''}
     ${kind === 'mid' && win && runInfo.id === 'yancheng' && !save.cleared.qixian ? '<p class="msg">解鎖咗鄰近街區：七賢路！</p>' : ''}
     ${kind === 'mid' && win && runInfo.id === 'qixian' ? '<p class="msg">兩個街區都佔領咗：大地圖「愛河大戰」開放！</p>' : ''}
-    <button class="go" id="go">返安全屋</button>`;
+    <button class="go" id="go">${md === 'defend' ? '天光' : '返屋（黃昏）'}</button>`;
   ov.hidden = false;
   $('#go').onclick = () => { scene = backdrop; if (ch && win) playScene(ch.title, ch.win, () => showSafehouse()); else showSafehouse(); };
   $('#go').focus();
@@ -364,7 +535,7 @@ function buildHud() {
     capsEl.querySelectorAll('button').forEach(b => b.addEventListener('pointerdown', e => { e.preventDefault(); scene.setTarget(+b.dataset.i); }));
     $('#streetName').textContent = scene.state.street;
   }
-  $('#timeLabel').textContent = kind === 'mid' ? '撐住' : kind === 'big' ? '時間' : '距離';
+  $('#timeLabel').textContent = kind === 'mid' ? (scene.state.mode === 'defend' ? '守到天光' : scene.state.mode === 'goal' ? '時間' : '天黑前') : kind === 'big' ? '時間' : '距離';
   $('#k1').textContent = kind === 'big' ? '零件' : '擊殺';
   $('#k2').textContent = kind === 'big' ? '巢穴' : kind === 'street' ? '碎片' : '等級';
 }
@@ -486,7 +657,11 @@ function hud(dt) {
   hudT = 0.1;
   const kind = scene.kind, p = scene.squad?.[0];
   if (kind === 'mid') {
-    $('#time').textContent = mmss(Math.max(0, MATCH_TIME - s.t));
+    $('#time').textContent = s.mode === 'loot' && s.dark ? '撤離！' : s.mode === 'goal' ? mmss(s.t) : mmss(Math.max(0, s.dur - s.t));
+    const used = s.bagUsed(), bagEl = $('#bag');
+    bagEl.innerHTML = s.mode === 'defend' ? `<b>路障</b> ${Math.max(0, Math.round(scene.door.hp / scene.door.maxHp * 100))}%`
+      : s.mode === 'goal' ? `<b>目標</b> ${Math.round(s.goalProg * 100)}%`
+      : `<b>背包 ${Math.floor(used)}/${s.cap}</b> ${Object.entries(s.loot).filter(([, v]) => v >= 1).map(([k, v]) => `${RES_SHORT[k]}${Math.floor(v)}`).join(' ')}${s.task ? `<br>任務：${s.task.done ? '完成，去撤離' : `${s.task.count}/${s.task.n}`}` : ''}${s.exitProg > 0 ? `<br>撤離中 ${Math.round(s.exitProg * 100)}%` : ''}`;
     $('#v1').textContent = s.kills; $('#v2').textContent = s.level;
     $('#xp').style.width = Math.min(100, (s.xp / xpNeed(s.level + s.pendingLevels)) * 100) + '%';
   } else if (kind === 'big') {

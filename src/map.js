@@ -45,7 +45,7 @@ export function buildMap(data, opts = {}) {
   const roads = data.roads.map(r => ({ ...r, name: zh(r.name || ''), w: Math.max(r.w, 3) })); // 太窄嘅巷都要行得過
   const water = data.water || [], rivers = data.rivers || [];
   // 地點：大城市一條街十間藥房，太多就冇挑戰。每種最多幾間、互相隔開；冇藥房就喺中間附近加個救護站
-  const CAP = { pharmacy: 6, store: 6, police: 2, fuel: 2, hardware: 2 };
+  const CAP = { pharmacy: 6, store: 6, police: 2, fuel: 2, hardware: 2, supermarket: 3, motorcycle: 2, hospital: 1, parking: 3, school: 2 };
   const srcPois = [...data.pois];
   if (detail && !srcPois.some(p => p.type === 'pharmacy')) srcPois.push({ type: 'pharmacy', name: '救護站', x: size / 2 + 25, y: size / 2 + 10 });
   const kept = [];
@@ -382,5 +382,13 @@ export function buildMap(data, opts = {}) {
   // 太近嘅（同一間廟兩個寫法、車站幾個入口）淨係留第一個
   const landmarks = (data.landmarks || []).filter((l, i, all) => all.findIndex(o => Math.hypot(o.x - l.x, o.y - l.y) < 30) === i);
   for (const l of landmarks) labels.push({ name: l.name, x: l.x, y: l.y, a: 0, landmark: true });
-  return { name: data.name, center: data.center, size, n, cell, walk, cells, start, pois, labels, landmarks, roads, rivers, idx, free, los, move, cellCenter, nearestFree, draw };
+  // 可以揀做屋企嘅住宅：OSM 有 building=apartments／residential 就用；台灣好少標，就沿住街揀幾個街屋位
+  let homes = (data.homes || []).map(h => ({ ...h, name: h.name || '住宅大廈' }));
+  if (homes.length < 8) alongRoads(roads.filter(r => r.name && r.w >= 5 && r.w <= 12 && !r.bridge), 23, (r, x, y, ux, uy) => {
+    if (homes.length >= 12) return;
+    const sd = rand() < 0.5 ? -1 : 1, o = r.w / 2 + 6, hx = x - uy * o * sd, hy = y + ux * o * sd;
+    if (hx < 20 || hy < 20 || hx > size - 20 || hy > size - 20 || free(hx, hy) || homes.some(h => Math.hypot(h.x - hx, h.y - hy) < 35)) return;
+    homes.push({ x: hx, y: hy, name: r.name + '・住宅', street: r.name });
+  });
+  return { name: data.name, center: data.center, homes, size, n, cell, walk, cells, start, pois, labels, landmarks, roads, rivers, idx, free, los, move, cellCenter, nearestFree, draw };
 }

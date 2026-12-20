@@ -88,7 +88,9 @@ export const POIS = {
   police: { label: '警局', ch: '警', color: '#45607a', radius: 6, cd: 70, desc: '入去拎武器：全隊傷害 +40%，30 秒' },
   fuel: { label: '油站', ch: '油', color: '#7a2e24', radius: 6, cd: 90, desc: '企入圈 2 秒點火，4 秒後大爆炸，記得走開' },
   hardware: { label: '五金行', ch: '五', color: '#6b6141', radius: 5, cd: 60, desc: '拎零件' },
-  hospital: { label: '醫院', ch: '院', color: '#5a2a2a', radius: 0 },
+  hospital: { label: '醫院', ch: '院', color: '#5a2a2a', radius: 7, desc: '高級藥品；喪屍巢穴，有精英屍' },
+  supermarket: { label: '超市', ch: '超', color: '#8a5a2a', radius: 7, desc: '大量食物同水；屍多' },
+  motorcycle: { label: '機車行', ch: '車', color: '#5a5a4a', radius: 5, desc: '零件、燃料；有機車，負重大增' },
   school: { label: '學校', ch: '校', color: '#4a5a3a', radius: 0 },
 };
 export const PHARMACY = { rate: 12, pool: 160, regen: 1.5 };
@@ -133,4 +135,21 @@ export const ULT_BOOST_LEVEL = 3;                                            // 
 export const INJURY_HP = 0.7;                                                // 帶傷上陣：血量上限 ×0.7
 export const TREAT_COST = { meds: 12 };                                      // 即刻醫好傷
 export const RECRUIT_SHARDS = 5;                                             // 招募一個隊友要幾多碎片
-export const RES_NAMES = { food: '食物', meds: '藥品', parts: '零件', ammo: '彈藥' };
+export const RES_NAMES = { food: '食物', water: '水', meds: '藥品', parts: '零件', fuel: '燃料', ammo: '彈藥' };
+export const RES_SHORT = { food: '食', water: '水', meds: '藥', parts: '件', fuel: '油', ammo: '彈' };
+
+// 搜刮（中地圖）：企喺店入面搜 time 秒，期間每 2.5 秒引 noise 隻屍過嚟；give 係一間滿貨嘅店搜一次有幾多
+// cart / motor：第一次搜到就加負重；elite：開始搜嗰陣有幾隻精英屍衝出嚟
+export const LOOT = {
+  store: { give: { food: 3, water: 4, parts: 1 }, time: 5, noise: 3 },
+  supermarket: { give: { food: 9, water: 5 }, time: 9, noise: 6, cart: 12 },
+  pharmacy: { give: { meds: 5 }, time: 6, noise: 3 },
+  hardware: { give: { parts: 7 }, time: 7, noise: 4 },
+  motorcycle: { give: { parts: 3, fuel: 3 }, time: 7, noise: 4, motor: 20 },
+  fuel: { give: { fuel: 7 }, time: 6, noise: 3 },
+  police: { give: { ammo: 8, parts: 1 }, time: 8, noise: 4, elite: 1 },
+  hospital: { give: { meds: 12 }, time: 10, noise: 7, elite: 2 },
+};
+export const BAG = { cap: 20 };          // 背包負重（每件 1）
+export const SHOP_REGEN = 0.25;          // 搜過嘅店每日補返幾多（1 = 滿貨）
+export const SHOP_TAKE = 0.5;            // 搜一次拎走幾多

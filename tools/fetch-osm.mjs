@@ -29,7 +29,8 @@ const query = `[out:json][timeout:90];
   way["waterway"="river"](${bbox});
   way["natural"="water"](${bbox});
   nwr["amenity"~"^(pharmacy|clinic|doctors|police|fuel|hospital|school)$"](${bbox});
-  nwr["shop"~"^(convenience|chemist|hardware|supermarket)$"](${bbox});
+  nwr["shop"~"^(convenience|chemist|hardware|supermarket|motorcycle|motorcycle_repair)$"](${bbox});
+  nwr["amenity"="parking"]["parking"="underground"](${bbox});
   nwr["tourism"~"^(attraction|museum|viewpoint|gallery)$"]["name"](${bbox});
   nwr["historic"]["name"](${bbox});
   nwr["railway"="station"]["name"](${bbox});
@@ -63,7 +64,7 @@ const inside = ([x, y], m = 0) => x >= -m && y >= -m && x <= size + m && y <= si
 
 const WIDTH = { primary: 14, secondary: 12, tertiary: 10, trunk: 16, residential: 7, unclassified: 7, living_street: 5, service: 4, pedestrian: 5, footway: 2.5, path: 2.5, steps: 2.5, alley: 3.5 };
 const MINOR = new Set(['footway', 'path', 'steps', 'service']);
-const roads = [], buildings = [], open = [], water = [], rivers = [], pois = [], landmarks = [];
+const roads = [], buildings = [], open = [], water = [], rivers = [], pois = [], landmarks = [], homes = [];
 // 地標：景點、古蹟、車站、市場、廟、塔（淨係標名，唔係玩法地點）
 const LM = t => t.tourism && /^(attraction|museum|viewpoint|gallery)$/.test(t.tourism) ? 3 : t.historic ? 3 : t.man_made === 'tower' ? 4 : t.railway === 'station' ? 2 : /^(marketplace|place_of_worship|theatre|townhall)$/.test(t.amenity || '') ? 1 : 0;
 const zhName = t => (t['name:zh-Hant'] || t['name:zh-HK'] || t['name:zh-TW'] || t['name:zh'] || t['name:ja'] || t.name || '').trim();
@@ -73,7 +74,10 @@ for (const e of elements) {
   const t = e.tags || {};
   const poiType =
     t.amenity === 'pharmacy' || t.shop === 'chemist' || t.amenity === 'clinic' || t.amenity === 'doctors' ? 'pharmacy'
-    : t.shop === 'convenience' || t.shop === 'supermarket' ? 'store'
+    : t.shop === 'supermarket' ? 'supermarket'
+    : t.shop === 'convenience' ? 'store'
+    : t.shop === 'motorcycle' || t.shop === 'motorcycle_repair' ? 'motorcycle'
+    : t.amenity === 'parking' && t.parking === 'underground' ? 'parking'
     : t.shop === 'hardware' ? 'hardware'
     : t.amenity === 'police' ? 'police'
     : t.amenity === 'fuel' ? 'fuel'
@@ -103,7 +107,11 @@ for (const e of elements) {
     water.push(pts.slice(0, -1));
   } else if (t.building && pts.length >= 4) {
     buildings.push(pts.slice(0, -1)); // 去掉重複嘅尾點
-  } else if ((t.leisure || t.amenity === 'parking' || t.landuse || t.place === 'square') && pts.length >= 4) {
+    if (t.building === 'apartments' || t.building === 'residential') { // 住宅大廈：可以揀做屋企
+      const c = centerOf(e), q = c && proj(c[0], c[1]);
+      if (q && inside(q, -8)) homes.push({ x: q[0], y: q[1], name: zhName(t) || [t['addr:street'], t['addr:housenumber']].filter(Boolean).join('') });
+    }
+  } else if ((t.leisure || (t.amenity === 'parking' && t.parking !== 'underground') || t.landuse || t.place === 'square') && pts.length >= 4) {
     open.push(pts.slice(0, -1)); // 公園、停車場：空地，行得
   }
 }
@@ -112,11 +120,12 @@ const data = {
   source: 'OpenStreetMap', license: 'ODbL — © OpenStreetMap contributors',
   name, center: [lat, lon], size, fetched: new Date().toISOString().slice(0, 10),
   roads, buildings, open, water, rivers, pois,
+  homes: homes.filter((h, i) => homes.findIndex(o => Math.hypot(o.x - h.x, o.y - h.y) < 25) === i).slice(0, 40),
   // 同名嘅（例如車站幾個出口）留一個；重要嘅排先，最多 14 個
   landmarks: landmarks.sort((a, b) => b.rank - a.rank).filter((l, i, a) => a.findIndex(o => o.name === l.name) === i).slice(0, 14).map(({ name, x, y }) => ({ name, x, y })),
 };
 mergeLandmarks(data, basename(out, '.json'));
 await writeFile(out, JSON.stringify(data));
-console.log(`寫咗 ${out}：道路 ${roads.length}、建築 ${buildings.length}、空地 ${open.length}、水 ${water.length}、河 ${rivers.length}、地點 ${pois.length}、地標 ${data.landmarks.length}`);
+console.log(`寫咗 ${out}：道路 ${roads.length}、建築 ${buildings.length}、空地 ${open.length}、水 ${water.length}、河 ${rivers.length}、地點 ${pois.length}、地標 ${data.landmarks.length}、住宅 ${data.homes.length}`);
 console.log('地標：' + data.landmarks.map(l => l.name).join('、'));
 console.log(pois.map(p => `${p.type} ${p.name} (${p.x},${p.y})`).join('\n'));

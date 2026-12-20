@@ -74,6 +74,9 @@ export function createBigScene(map, cfg = {}) {
     mkStruct(l.key + '1', l.name + '外塔', at(l, 0.75, 0, l.split), 'tower', i);
     mkStruct(l.key + '2', l.name + '內塔', at(l, 0.35, 0, l.split), 'tower', i);
   });
+  // 你喺安全屋起咗嘅路障同箭塔：主城血多咗、門口多幾座箭塔（cfg.home = { barricade, tower }）
+  if (cfg.home?.barricade) { const b0 = structs[0]; b0.hp = b0.maxHp = BIG.base.hp + cfg.home.barricade * 500; b0.barricade = cfg.home.barricade; }
+  for (let k = 0; k < Math.min(3, cfg.home?.tower || 0); k++) mkStruct('home' + k, '安全屋箭塔', at(lanes[k], 0.12, 0, lanes[k].split), 'tower', k);
   const structFlows = new Map();
   for (const s of structs) { const f = createFlowField(map); f.update([s]); structFlows.set(s.id, f); }
   const nestFlow = createFlowField(map); nestFlow.update([nestP]); // 小兵睇唔到下一點時跟呢張圖行
@@ -424,6 +427,7 @@ export function createBigScene(map, cfg = {}) {
     for (const s of structs) {
       if (!vis(s.x, s.y, 8)) continue;
       const sz = s.kind === 'base' ? 5 : 2.5, spr = structSprite(s.kind, s.alive);
+      if (s.barricade) { ctx.strokeStyle = '#8a7f62'; ctx.lineWidth = 0.5 + s.barricade * 0.3; ctx.setLineDash([1.2, 0.5]); ctx.strokeRect(s.x - sz - 1.5, s.y - sz - 1.5, sz * 2 + 3, sz * 2 + 3); ctx.setLineDash([]); } // 路障
       ctx.drawImage(spr.img, s.x - sz * spr.ext, s.y - sz * spr.ext, sz * spr.ext * 2, sz * spr.ext * 2);
       if (st.help.has(s.id) && Math.sin(st.t * 10) > 0) { ctx.strokeStyle = '#d94a3a'; ctx.lineWidth = 0.4; ctx.strokeRect(s.x - sz, s.y - sz, sz * 2, sz * 2); } // 求救閃紅
       if (s.alive) { ctx.fillStyle = '#111'; ctx.fillRect(s.x - sz, s.y - sz - 1.2, sz * 2, 0.5); ctx.fillStyle = '#cfc8b4'; ctx.fillRect(s.x - sz, s.y - sz - 1.2, sz * 2 * s.hp / s.maxHp, 0.5); }
