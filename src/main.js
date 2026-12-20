@@ -311,7 +311,7 @@ function tabGo(b) {
     <div class="cities">${CITIES.map(([c, n]) => `<button class="city${c === tab ? ' on' : ''}" data-city="${c}" ${cityOpen(c) ? '' : 'disabled'}>${n}${cityOpen(c) ? '' : '<small>未開</small>'}</button>`).join('')}</div>
     <div class="missions">
       ${mission('street', '小地圖：街道衝鋒', `今日：${esc(street)}・路邊商店快搜`, !typhoon, '颱風：今日出唔到遠路')}
-      ${Object.entries(MIDS).filter(([, M]) => M.city === tab).map(([id, M]) => mission(id, '搜刮：' + M.name + (save.cleared[id] ? ' ✓' : ''), M.desc + '・搜店、撤離', mapOpen(id), M.need ? `過咗${M.need === 'big' ? '愛河大戰' : MIDS[M.need].name}先開` : '跟主線解鎖')).join('')}
+      ${Object.entries(MIDS).filter(([, M]) => M.city === tab).map(([id, M]) => mission(id, '搜刮：' + M.name + (save.cleared[id] ? ' ✓' : ''), M.desc + '・今日任務：' + midTask(id).label, mapOpen(id), M.need ? `過咗${M.need === 'big' ? '愛河大戰' : MIDS[M.need].name}先開` : '跟主線解鎖')).join('')}
       ${Object.entries(BIGS).filter(([, B]) => B.city === tab).map(([id, B]) => mission(id, '大地圖：' + B.name + (save.cleared[id] ? ' ✓' : ''), B.desc, mapOpen(id) && !typhoon, typhoon ? '颱風：今日出唔到遠路' : B.why || '跟主線解鎖')).join('')}
     </div>`;
 }
@@ -418,7 +418,8 @@ async function start(id, chapter = null) {
       const cfg = { team: [{ role: 'player' }, ...team.map(spec)], night: M.night, hard: M.hard, maxZombies: mobile ? 170 : 240, mapId, shops: shopsFor(save, mapId) };
       const info = { id, kind: 'mid', team, mapId, base: b.id };
       const far = () => { for (let k = 0; k < 200; k++) { const c = map.cellCenter(map.cells[(Math.random() * map.cells.length) | 0]); if (Math.hypot(c.x - map.start.x, c.y - map.start.y) > 90) return c; } return map.start; };
-      if (id.startsWith('task:')) { const T = NEED_TASKS[id.slice(5)]; cfg.task = T.task; if (T.duration) cfg.duration = T.duration; info.need = id.slice(5); }
+      if (!special) cfg.task = { ...midTask(id), at: far() };
+      else if (id.startsWith('task:')) { const T = NEED_TASKS[id.slice(5)]; cfg.task = { ...T.task, label: T.title }; if (T.duration) cfg.duration = T.duration; info.need = id.slice(5); }
       else if (id === 'ev:airdrop') Object.assign(cfg, { mode: 'goal', goal: { ...far(), label: '空投', hold: 6 } });
       else if (id === 'ev:sos') Object.assign(cfg, { mode: 'goal', goal: { ...far(), label: '求救嘅人', hold: 5 } });
       else if (id === 'ev:clear') Object.assign(cfg, { mode: 'goal', goal: { x: b.x, y: b.y, label: '清樓', hold: 25 } });
@@ -435,6 +436,10 @@ async function start(id, chapter = null) {
   runInfo.chapter = chapter; runInfo.cues = new Set();
   buildHud();
 }
+
+// 搜刮地圖每日一個任務：收集／營救／攻堅（跟日子同地圖輪）
+const MID_TASKS = [{ kind: 'loot', n: 3, label: '收集：搜 3 間店' }, { kind: 'rescue', n: 2, label: '營救：救 2 個倖存者' }, { kind: 'boss', n: 1, label: '攻堅：打低屍巢守衛' }];
+function midTask(id) { return MID_TASKS[(Object.keys(MIDS).indexOf(id) + save.day) % 3]; }
 
 function showCards() {
   setMode('cards', scene.kind);
@@ -657,11 +662,11 @@ function hud(dt) {
   hudT = 0.1;
   const kind = scene.kind, p = scene.squad?.[0];
   if (kind === 'mid') {
-    $('#time').textContent = s.mode === 'loot' && s.dark ? '撤離！' : s.mode === 'goal' ? mmss(s.t) : mmss(Math.max(0, s.dur - s.t));
+    $('#time').textContent = s.mode === 'loot' && (s.dark || s.task?.done) ? '撤離！' : s.mode === 'goal' ? mmss(s.t) : mmss(Math.max(0, s.dur - s.t));
     const used = s.bagUsed(), bagEl = $('#bag');
     bagEl.innerHTML = s.mode === 'defend' ? `<b>路障</b> ${Math.max(0, Math.round(scene.door.hp / scene.door.maxHp * 100))}%`
       : s.mode === 'goal' ? `<b>目標</b> ${Math.round(s.goalProg * 100)}%`
-      : `<b>背包 ${Math.floor(used)}/${s.cap}</b> ${Object.entries(s.loot).filter(([, v]) => v >= 1).map(([k, v]) => `${RES_SHORT[k]}${Math.floor(v)}`).join(' ')}${s.task ? `<br>任務：${s.task.done ? '完成，去撤離' : `${s.task.count}/${s.task.n}`}` : ''}${s.exitProg > 0 ? `<br>撤離中 ${Math.round(s.exitProg * 100)}%` : ''}`;
+      : `<b>背包 ${Math.floor(used)}/${s.cap}</b> ${Object.entries(s.loot).filter(([, v]) => v >= 1).map(([k, v]) => `${RES_SHORT[k]}${Math.floor(v)}`).join(' ')}${s.task ? `<br>任務：${s.task.done ? '<b>完成！返綠旗撤離</b>' : `${s.task.label || ''} ${s.task.count}/${s.task.n}`}` : ''}${s.exitProg > 0 ? `<br>撤離中 ${Math.round(s.exitProg * 100)}%` : ''}`;
     $('#v1').textContent = s.kills; $('#v2').textContent = s.level;
     $('#xp').style.width = Math.min(100, (s.xp / xpNeed(s.level + s.pendingLevels)) * 100) + '%';
   } else if (kind === 'big') {

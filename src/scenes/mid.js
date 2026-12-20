@@ -3,7 +3,8 @@
 //   loot（預設）：搜店入背包（有負重），要行返撤離點先帶到返屋；撐夠時間之後先算過關，未夠鐘撤離 = 撤退（物資照帶）
 //   defend：夜晚守屋：喺安全屋門口條街守 cfg.defend.duration 秒；門口有路障（血）、箭塔幫手；門被打爛 = 守唔住
 //   goal：行到 cfg.goal 嗰點企夠 hold 秒（清樓、護送去新據點、空投）
-// cfg.task：{ kind: loot|kill|rescue, type, n }：需要變任務／末日廣播用
+// cfg.task：{ kind: loot|kill|rescue|boss, type, n, label, at }：出擊任務（收集／營救／攻堅）同需要變任務
+//   任務完成就可以提早撤離，算過關
 import { createFlowField } from '../flowfield.js';
 import { createHorde } from '../horde.js';
 import { ZOMBIES, MATCH_TIME, SURGES, POIS, BAG, BIG, waveAt, xpNeed, applyUpgrade } from '../stats.js';
@@ -43,7 +44,8 @@ export function createMidScene(map, cfg = {}) {
   if (door) for (let k = 0; k < Math.min(3, cfg.defend.towers); k++) { const a = k * 2.1 + 0.5, p = map.nearestFree(door.x + Math.cos(a) * 6, door.y + Math.sin(a) * 6); towers.push({ x: p.x, y: p.y, cd: 0 }); }
   // 任務：搜指定類型嘅店（地圖冇就用後備類型）
   if (st.task?.kind === 'loot') { let ps = pois.filter(p => p.type === st.task.type); if (!ps.length && st.task.alt) { st.task.type = st.task.alt; ps = pois.filter(p => p.type === st.task.alt); } for (const p of ps) p.target = true; }
-  const taskTick = (kind, type) => { const t = st.task; if (!t || t.done || t.kind !== kind || (type && t.type !== type)) return; if (++t.count >= t.n) { t.done = true; toast('任務完成！記得撤離'); } };
+  if (st.task?.kind === 'loot' && !st.task.type) st.task.n = Math.max(1, Math.min(st.task.n, pois.length));
+  const taskTick = (kind, type) => { const t = st.task; if (!t || t.done || t.kind !== kind || (type && t.type && t.type !== type)) return; if (++t.count >= t.n) { t.done = true; for (const p of pois) p.target = false; toast('任務完成！返綠旗撤離點，可以提早收隊'); } };
   let flowT = 0, flowTurn = false, spawnAcc = 0, surgeIdx = 0, follow = player, killsThisFrame = 0;
   let look = null, mmBase = null; // 撳小地圖睇第度；你一郁就返嚟
   const survivors = []; // 待救嘅倖存者
@@ -54,7 +56,7 @@ export function createMidScene(map, cfg = {}) {
     max: cfg.maxZombies || 220, effect, toast,
     onKill(z) {
       st.kills++; killsThisFrame++;
-      addBag({ food: 0.04, ammo: 0.03 }); taskTick('kill');
+      addBag({ food: 0.04, ammo: 0.03 }); taskTick('kill'); if (z.target) taskTick('boss');
       st.xp += ZOMBIES[z.type].xp;
       while (st.xp >= xpNeed(st.level + st.pendingLevels)) { st.xp -= xpNeed(st.level + st.pendingLevels); st.pendingLevels++; }
     },
@@ -73,6 +75,10 @@ export function createMidScene(map, cfg = {}) {
     onLooted: p => { st.shops++; taskTick('loot', p.type); },
     zombiesNear: horde.near, nearestZombie: horde.nearest, hitZombie: horde.hit, effect, toast, los: map.los,
   };
+  // 攻堅：屍巢守衛（屍王）同一班手下守喺遠處
+  const boss = st.task?.kind === 'boss' ? horde.spawn('boss', map.nearestFree(st.task.at.x, st.task.at.y), cfg.hard || 1) : null;
+  if (boss) { boss.target = true; for (let i = 0; i < 10; i++) horde.spawn(i % 3 ? 'walker' : 'runner', map.nearestFree(boss.x + Math.cos(i) * 4, boss.y + Math.sin(i) * 4)); }
+  if (st.task?.label) toast('任務：' + st.task.label);
   flow.update(door ? squad.concat(door) : squad);
   leaderFlow.update([player]);
 
@@ -100,7 +106,7 @@ export function createMidScene(map, cfg = {}) {
     if (exit) {
       const at = player.state === 'ok' && Math.hypot(player.x - exit.x, player.y - exit.y) < 3.5 && st.t > 20;
       st.exitProg = at ? st.exitProg + dt / 3 : 0;
-      if (st.exitProg >= 1) { st.over = st.t >= dur ? 'win' : 'retreat'; return; }
+      if (st.exitProg >= 1) { st.over = st.t >= dur || st.task?.done ? 'win' : 'retreat'; return; }
     }
     if (goal) {
       const at = player.state === 'ok' && Math.hypot(player.x - goal.x, player.y - goal.y) < 3;
@@ -140,7 +146,7 @@ export function createMidScene(map, cfg = {}) {
       }
     }
     // 救人任務：倖存者喺 50、130、210 秒出現
-    for (const t of mode === 'defend' ? [] : [50, 130, 210]) if (st.t - dt < t && st.t >= t) {
+    for (const t of mode === 'defend' ? [] : st.task?.kind === 'rescue' ? [25, 60, 100, 140, 180, 220] : [50, 130, 210]) if (st.t - dt < t && st.t >= t) {
       const at = pickSpawn(16, 28);
       if (at) { survivors.push({ ...at, prog: 0, life: 70 }); toast('附近有倖存者求救！（地圖上嘅白點）'); }
     }
@@ -253,7 +259,8 @@ export function createMidScene(map, cfg = {}) {
     }
     // 倖存者喺畫面外：邊位有白色箭嘴
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    for (const [q, col] of [[exit && (st.dark || st.task?.done || bagUsed() >= st.cap) ? exit : null, '#8fbf7a'], [goal, '#f2c27a']]) { // 撤離點／目標喺畫面外：箭嘴
+    const tgt = st.task && !st.task.done ? (boss && !boss.dead ? boss : st.task.kind === 'loot' ? pois.filter(p => p.target || !st.task.type && p.left > 0.05 && !p.searched).sort((a, b) => Math.hypot(a.sx - player.x, a.sy - player.y) - Math.hypot(b.sx - player.x, b.sy - player.y)).map(p => ({ x: p.sx, y: p.sy }))[0] : null) : null;
+    for (const [q, col] of [[exit && (st.dark || st.task?.done || bagUsed() >= st.cap) ? exit : null, '#8fbf7a'], [goal, '#f2c27a'], [tgt, '#c9573a']]) { // 撤離點／目標喺畫面外：箭嘴
       if (!q) continue;
       const p = toScreen(cam, W, H, q.x, q.y);
       if (p.x > 0 && p.y > 0 && p.x < W && p.y < H) continue;
