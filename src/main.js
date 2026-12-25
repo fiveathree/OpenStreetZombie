@@ -7,7 +7,7 @@ import { createBigScene } from './scenes/big.js';
 import { MATCH_TIME, xpNeed, rollUpgrades, activeBonds, heroXpNeed, heroLevelCost, RES_NAMES, RES_SHORT, TREAT_COST, ULT_BOOST_LEVEL, BIG } from './stats.js';
 import { RES, SITES, FAC, NEEDS, NEED_TASKS, GUARD_JOB, facCost, baseById, stockOf, heroBase, heroesAt, guardsOf, popOf, capOf, canPay, pay, newBase, needs, light, applyFix, shopsFor, saveShops, rollCast, checkCast, siegeTarget, nightConfig, applyNight, dawn, siteCandidates } from './base.js';
 import { drawPlan, drawOverview } from './base-ui.js';
-import { loadSave, writeSave, resetSave, canLevel, levelUp, treat, recruit, canRecruit, recruitNeed, owned, unlockAll, applyResult } from './save.js';
+import { loadSave, writeSave, resetSave, moveSave, canLevel, levelUp, treat, recruit, canRecruit, recruitNeed, owned, unlockAll, applyResult } from './save.js';
 import { loadCast, hero, castList, CORE, rollSurvivor, factionBonds } from './heroes.js';
 import { CHAPTERS, currentChapter, completeChapter } from './story.js';
 
@@ -198,8 +198,9 @@ async function pickHome(sel = null) {
   if (!maps[HOME_MAP]) card.innerHTML = '<p>載入緊地圖…</p>';
   const map = await getMap(HOME_MAP), homes = map.homes.slice(0, 12);
   card.innerHTML = `<p class="eyebrow">末日第一日・高雄鹽埕</p><h2>揀你屋企</h2>
-    <p class="tiny">喺地圖揀一棟真實住宅，你屋企就係入面其中一個單位：第一間安全屋（1–4 人），屋企有少量存糧。之後可以清成棟大廈（5–15 人）。</p>
+    <p class="tiny">喺地圖揀一棟真實住宅，你屋企就係入面其中一個單位：第一間安全屋（1–4 人），屋企有少量存糧。之後可以清成棟大廈（5–15 人）。<button class="link" id="move">匯入存檔</button></p>
     <div class="ovw"><canvas id="ovw"></canvas><div class="ovSide">${sel == null ? '<small>撳地圖上嘅方格揀一棟</small>' : `<b>${esc(homes[sel].name)}</b><small>由呢度開始。夜晚守屋就喺呢棟樓門口條街。</small><button class="go" id="go">就喺呢度</button>`}</div></div>`;
+  $('#move').onclick = () => moveSave(save);
   const cv = $('#ovw'), at = drawOverview(cv, map, { bases: [] }, homes, homes[sel]);
   cv.onclick = e => { const r = cv.getBoundingClientRect(), p = at(e.clientX - r.left, e.clientY - r.top); let bi = -1, bd = 40; homes.forEach((h, i) => { const d = Math.hypot(h.x - p.x, h.y - p.y); if (d < bd) { bd = d; bi = i; } }); if (bi >= 0) pickHome(bi); };
   if (sel != null) $('#go').onclick = () => {
@@ -238,7 +239,7 @@ function showSafehouse(msg = '') {
       </section>
     </div>
     <footer class="shBot">${msg ? `<p class="msg">${msg}</p>` : ''}${dusk ? `<button class="go" id="night">夜晚守屋：${esc(siegeTarget(save).name)}${save.bases.length > 1 ? '（被圍攻求救）' : ''}</button>` : `<p class="tiny">${save.today?.text ? esc(save.today.text) + '。' : ''}揀好隊伍同留守，揀一個目標出擊。</p>`}
-      <p class="tiny"><button class="link" id="cheat">全部解鎖（試玩用）</button>・<button class="link" id="wipe">重置存檔</button></p></footer>`;
+      <p class="tiny"><button class="link" id="cheat">全部解鎖（試玩用）</button>・<button class="link" id="move">匯出／匯入存檔</button>・<button class="link" id="wipe">重置存檔</button></p></footer>`;
   ov.hidden = false;
   drawPlan($('#plan'), b);
   const re = m => showSafehouse(m);
@@ -288,6 +289,7 @@ function showSafehouse(msg = '') {
     });
   }
   $('#cheat').onclick = () => { for (const id in { ...MIDS, ...BIGS }) save.cleared[id] = true; unlockAll(save); re('已經全部解鎖：資源 300、通用碎片 30。'); };
+  $('#move').onclick = () => moveSave(save);
   $('#wipe').onclick = () => { if (confirm('重置存檔？所有進度會清走。')) { save = resetSave(); shBase = 'home'; siteSel = null; showSafehouse('存檔已重置。'); } };
 }
 

@@ -41,6 +41,15 @@ export function writeSave(s) {
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch {}
 }
 
+// 匯出／匯入：未揀屋企（未有進度）就唔會寫入，咁匯出掣會停用
+const obj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+export const moveSave = s => window.openSaveTransfer({
+  id: 'openstreetzombie', name: '屍城戰線', keys: [KEY],
+  flush: () => { if (s.bases.length) writeSave(s); },
+  check: (k, d) => (d.v === 1 || d.v === 2) && obj(d.res) && Object.values(d.res).every(Number.isFinite) && obj(d.heroes) && Object.values(d.heroes).every(obj)
+    && (d.bases === undefined || Array.isArray(d.bases) && d.bases.every(b => obj(b) && typeof b.type === 'string' && typeof b.name === 'string')) && (d.team === undefined || Array.isArray(d.team)),
+});
+
 export function resetSave() { const s = fresh(); writeSave(s); return s; }
 
 export const H = (s, id) => (s.heroes[id] ||= blank());
